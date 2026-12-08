@@ -307,11 +307,13 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 
-public static class ClockFormats
+public static class RegionalFormats
 {
     private const uint UserLocale = 0x0400;
     public const uint ShortTime = 0x0079;
     public const uint LongTime = 0x1003;
+    public const uint ShortDate = 0x001f;
+    public const uint FirstDayOfWeek = 0x100c;
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern int GetLocaleInfoW(uint locale, uint kind, StringBuilder buffer, int length);
@@ -347,27 +349,63 @@ public static class ClockFormats
     }
 }
 '@
-    $long = [ClockFormats]::LongTime
-    $short = [ClockFormats]::ShortTime
-    $longValue = [ClockFormats]::Read($long)
-    $shortValue = [ClockFormats]::Read($short)
+    $long = [RegionalFormats]::LongTime
+    $short = [RegionalFormats]::ShortTime
+    $longValue = [RegionalFormats]::Read($long)
+    $shortValue = [RegionalFormats]::Read($short)
     Write-Host "  Короткий: $shortValue"
     Write-Host "  Довгий:   $longValue"
     if (($shortValue -cne 'H:mm' -or $longValue -cne 'H:mm:ss') -and
         (Confirm-Change 'Встановити короткий формат 9:40 / 14:40 і довгий 9:40:07 / 14:40:07?')) {
         try {
-            if ($longValue -cne 'H:mm:ss') { [ClockFormats]::Write($long, 'H:mm:ss') }
-            if ([ClockFormats]::Read($short) -cne 'H:mm') { [ClockFormats]::Write($short, 'H:mm') }
+            if ($longValue -cne 'H:mm:ss') { [RegionalFormats]::Write($long, 'H:mm:ss') }
+            if ([RegionalFormats]::Read($short) -cne 'H:mm') { [RegionalFormats]::Write($short, 'H:mm') }
         } finally {
-            [ClockFormats]::NotifyChange()
+            [RegionalFormats]::NotifyChange()
         }
-        if ([ClockFormats]::Read($short) -cne 'H:mm' -or [ClockFormats]::Read($long) -cne 'H:mm:ss') {
+        if ([RegionalFormats]::Read($short) -cne 'H:mm' -or [RegionalFormats]::Read($long) -cne 'H:mm:ss') {
             throw 'Windows не підтвердила формати часу.'
         }
         Write-Host '  Встановлено H:mm та H:mm:ss.'
     }
 } catch {
     Write-Host "  Помилка форматів часу. $($_.Exception.Message)"
+    $failed = $true
+}
+
+Write-Host
+Write-Host 'Перший день тижня'
+try {
+    $setting = [RegionalFormats]::FirstDayOfWeek
+    $day = [RegionalFormats]::Read($setting)
+    if ($day -notmatch '^[0-6]$') { throw 'Windows повернула невідомий номер дня тижня.' }
+    $days = @('понеділок', 'вівторок', 'середа', 'четвер', "п’ятниця", 'субота', 'неділя')
+    Write-Host "  $($days[[int]$day])"
+    if ($day -ne '0' -and (Confirm-Change 'Зробити понеділок першим днем тижня?')) {
+        [RegionalFormats]::Write($setting, '0')
+        [RegionalFormats]::NotifyChange()
+        if ([RegionalFormats]::Read($setting) -ne '0') { throw 'Windows не підтвердила зміну дня тижня.' }
+        Write-Host '  Встановлено понеділок.'
+    }
+} catch {
+    Write-Host "  Помилка перевірки першого дня тижня. $($_.Exception.Message)"
+    $failed = $true
+}
+
+Write-Host
+Write-Host 'Короткий формат дати'
+try {
+    $setting = [RegionalFormats]::ShortDate
+    $format = [RegionalFormats]::Read($setting)
+    Write-Host "  $format"
+    if ($format -cne 'dd/MM/yyyy' -and (Confirm-Change 'Встановити формат dd/MM/yyyy (наприклад, 08/12/2026)?')) {
+        [RegionalFormats]::Write($setting, 'dd/MM/yyyy')
+        [RegionalFormats]::NotifyChange()
+        if ([RegionalFormats]::Read($setting) -cne 'dd/MM/yyyy') { throw 'Windows не підтвердила формат дати.' }
+        Write-Host '  Встановлено dd/MM/yyyy.'
+    }
+} catch {
+    Write-Host "  Помилка формату дати. $($_.Exception.Message)"
     $failed = $true
 }
 
@@ -418,6 +456,50 @@ try {
     }
 } catch {
     Write-Host "  Помилка параметра Recent. $($_.Exception.Message)"
+    $failed = $true
+}
+
+function Get-RestartSignOnPolicy($view, [string]$path, [string]$name) {
+    $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+    try {
+        $key = $machine.OpenSubKey($path)
+        if ($null -ne $key) {
+            try { return $key.GetValue($name, $null) } finally { $key.Dispose() }
+        }
+    } finally { $machine.Dispose() }
+}
+
+Write-Host
+Write-Host 'Автовхід останнього користувача після перезапуску (ARSO)'
+try {
+    $path = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+    $name = 'DisableAutomaticRestartSignOn'
+    $bits = if ([Environment]::Is64BitOperatingSystem) { 64 } else { 32 }
+    $view = if ($bits -eq 64) { [Microsoft.Win32.RegistryView]::Registry64 } else { [Microsoft.Win32.RegistryView]::Registry32 }
+    $policy = Get-RestartSignOnPolicy $view $path $name
+    if ($policy -is [int] -and $policy -eq 1) {
+        Write-Host '  Вимкнено політикою для всіх користувачів ПК.'
+    } else {
+        if ($null -eq $policy) {
+            Write-Host '  Політику не задано. За замовчуванням Windows дозволяє такий вхід.'
+        } elseif ($policy -is [int] -and $policy -eq 0) {
+            Write-Host '  Дозволено політикою.'
+        } else {
+            throw 'Неочікуваний тип або значення DisableAutomaticRestartSignOn.'
+        }
+        if (Confirm-Change 'Вимкнути автовхід після перезапуску для всіх користувачів ПК?') {
+            $regExe = Join-Path ([Environment]::SystemDirectory) 'reg.exe'
+            $arguments = @('add', "HKLM\$path", '/v', $name, '/t', 'REG_DWORD', '/d', '1', '/f', "/reg:$bits")
+            Write-Host '  Для запису системної політики потрібні права адміністратора.'
+            $process = Start-Process -FilePath $regExe -ArgumentList $arguments -Verb RunAs -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "Помилка reg.exe (код $($process.ExitCode))." }
+            $saved = Get-RestartSignOnPolicy $view $path $name
+            if ($saved -isnot [int] -or $saved -ne 1) { throw 'Windows не підтвердила запис DWORD 1.' }
+            Write-Host '  Політику збережено. Зміна діятиме з наступного перезапуску.'
+        }
+    }
+} catch {
+    Write-Host "  Помилка перевірки або зміни ARSO. $($_.Exception.Message)"
     $failed = $true
 }
 if ($failed) { exit 1 }
