@@ -392,5 +392,33 @@ try {
     Write-Host "  Помилка параметра секунд. $($_.Exception.Message)"
     $failed = $true
 }
+
+Write-Host
+Write-Host 'Розділ Recent у меню «Пуск»'
+try {
+    $recentKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Start'
+    $recentOption = 'ShowRecentSection'
+    $recent = [Microsoft.Win32.Registry]::GetValue($recentKey, $recentOption, $null)
+    if ($recent -is [int] -and $recent -eq 0) {
+        Write-Host '  Вимкнено'
+    } else {
+        if ($recent -is [int] -and $recent -eq 1) {
+            Write-Host '  Увімкнено'
+        } elseif ($null -eq $recent) {
+            Write-Host '  ShowRecentSection не задано. Поточний стан невідомий.'
+        } else {
+            throw 'Неочікуваний тип або значення ShowRecentSection.'
+        }
+        if (Confirm-Change 'Вимкнути розділ Recent для цього користувача?') {
+            [Microsoft.Win32.Registry]::SetValue($recentKey, $recentOption, 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $saved = [Microsoft.Win32.Registry]::GetValue($recentKey, $recentOption, $null)
+            if ($saved -isnot [int] -or $saved -ne 0) { throw 'Windows не підтвердила запис DWORD 0.' }
+            Write-Host '  Збережено ShowRecentSection = 0 (вимкнено).'
+        }
+    }
+} catch {
+    Write-Host "  Помилка параметра Recent. $($_.Exception.Message)"
+    $failed = $true
+}
 if ($failed) { exit 1 }
 exit 0
