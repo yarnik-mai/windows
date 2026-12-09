@@ -398,11 +398,11 @@ try {
     $setting = [RegionalFormats]::ShortDate
     $format = [RegionalFormats]::Read($setting)
     Write-Host "  $format"
-    if ($format -cne 'dd/MM/yyyy' -and (Confirm-Change 'Встановити формат dd/MM/yyyy (наприклад, 08/12/2026)?')) {
-        [RegionalFormats]::Write($setting, 'dd/MM/yyyy')
+    if ($format -cne 'dd.MM.yyyy' -and (Confirm-Change 'Встановити формат dd.MM.yyyy (наприклад, 08.12.2026)?')) {
+        [RegionalFormats]::Write($setting, 'dd.MM.yyyy')
         [RegionalFormats]::NotifyChange()
-        if ([RegionalFormats]::Read($setting) -cne 'dd/MM/yyyy') { throw 'Windows не підтвердила формат дати.' }
-        Write-Host '  Встановлено dd/MM/yyyy.'
+        if ([RegionalFormats]::Read($setting) -cne 'dd.MM.yyyy') { throw 'Windows не підтвердила формат дати.' }
+        Write-Host '  Встановлено dd.MM.yyyy.'
     }
 } catch {
     Write-Host "  Помилка формату дати. $($_.Exception.Message)"
